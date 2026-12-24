@@ -33,12 +33,15 @@ def check(con):
 
 def write_report(con):
     one = lambda q: con.execute(q).fetchone()[0]
-    lines = ["# Data quality", "", "| Issue | Rows affected | Fix |", "|---|---|---|"]
-    for _, issue, n, fix in con.execute("SELECT * FROM dq_issues ORDER BY step").fetchall():
-        lines.append(f"| {issue} | {n:,} | {fix} |")
-    lines += ["", "| Stage | Rows |", "|---|---|"]
-    for label, table in [("Raw", "raw_orders"), ("After dedup", "dedup_orders"), ("Clean delivered", "orders_clean")]:
-        lines.append(f"| {label} | {one(f'SELECT count(*) FROM {table}'):,} |")
+    lines = ["# Data quality", "", "| Step | Issue | Rows before | Rows affected | Rows after | Fix |", "|---|---|---|---|---|---|"]
+    rows = one("SELECT count(*) FROM raw_orders")
+    for step, issue, n, fix in con.execute("SELECT * FROM dq_issues ORDER BY step").fetchall():
+        after = rows - n if step >= 3 else rows  # steps 1-2 edit values, they remove nothing
+        lines.append(f"| {step} | {issue} | {rows:,} | {n:,} | {after:,} | {fix} |")
+        rows = after
+    assert rows == one("SELECT count(*) FROM orders_clean"), "row counts do not tie out"
+    raw_test = one("SELECT count(*) FROM stg_orders WHERE is_test")
+    lines += ["", f"Test orders number {raw_test:,} in the raw file, including duplicate copies."]
     (ROOT / "report" / "data_quality.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
