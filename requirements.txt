@@ -1,1 +1,5 @@
 duckdb>=1.1
+pandas
+numpy
+scipy
+streamlit>=1.50
