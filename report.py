@@ -90,7 +90,7 @@ CROSS JOIN cost_sheet c
 WHERE since_launch
 GROUP BY 1 ORDER BY 1
 """
-# simpler: use order_margin directly
+# simpler: use order_margin directly, plus rider and packaging as separate columns
 HOUR_BUILD_SQL = """
 SELECT
   CASE WHEN hour_ist < 4 THEN '00-04 night'
@@ -102,8 +102,12 @@ SELECT
   round(avg(discount), 2) AS discount_per_order,
   round(avg(delivery_fee), 2) AS delivery_fee_per_order,
   round(avg(gmv - discount + delivery_fee), 2) AS net_revenue_per_order,
+  round(avg(r.rider_cost_per_order), 2) AS rider_cost_per_order,
+  round(avg(c.packaging_cost_per_order), 2) AS packaging_cost_per_order,
   round(avg(margin_before_store), 2) AS margin_before_store_per_order
-FROM order_margin
+FROM order_margin o
+JOIN rider_cost r ON r.hour = o.hour_ist
+CROSS JOIN cost_sheet c
 WHERE since_launch
 GROUP BY 1 ORDER BY 1
 """
@@ -227,16 +231,36 @@ did_fc = free_day.mean() - ctrl_day.mean()
 t2, p2 = stats.ttest_ind(free_day, ctrl_day, equal_var=False)
 ci2 = 1.96 * np.sqrt(free_day.var()/len(free_day) + ctrl_day.var()/len(ctrl_day))
 
-# ── 7. Uplift / ML section ────────────────────────────────────────────────────
+# ── 7. Demand forecast (4 weeks ahead) ───────────────────────────────────────
+
+# Weekly night orders since launch
+o_post = CON.execute("SELECT * FROM order_margin WHERE since_launch AND is_night").df()
+week_col = ((pd.to_datetime(o_post["created_at_ist"]) - pd.Timestamp("2026-08-03")).dt.days // 7 + 1)
+weekly_night = o_post.groupby(week_col).size().reset_index()
+weekly_night.columns = ["week", "orders"]
+weekly_night = weekly_night.sort_values("week")
+
+# Fit a simple linear regression on weeks 9-16
+from scipy.stats import linregress
+slope, intercept, r_val, p_slope, se_slope = linregress(weekly_night["week"], weekly_night["orders"])
+forecast_weeks = [17, 18, 19, 20]
+forecast_orders = [max(0, round(intercept + slope * w)) for w in forecast_weeks]
+
+# Weekly lift decay: fit linear regression on week-9-to-16 lift pct (from experiment.py output)
+# We store these directly since they come from experiment.py output
+lift_by_week = {9: 36.6, 10: 27.2, 11: 12.0, 12: 14.4, 13: 10.2, 14: 12.5, 15: 7.5, 16: -0.0}
+wks = list(lift_by_week.keys())
+lifts = list(lift_by_week.values())
+l_slope, l_intercept, _, _, _ = linregress(wks, lifts)
+forecast_lift = [max(0.0, round(l_intercept + l_slope * w, 1)) for w in forecast_weeks]
+
+# ── 8. Uplift / ML section ────────────────────────────────────────────────────
 
 UPLIFT_PNG = Path("report/uplift_qini.png")
 uplift_available = UPLIFT_PNG.exists()
-
-# Try to load a numeric summary if experiment.py stored one
-# (experiment.py stores the projection table; we re-derive lift here)
 uplift_lift_pct = lift_pct   # 14.85 from Q12
 
-# ── 8. Build report.md ────────────────────────────────────────────────────────
+# ── 9. Build report.md ────────────────────────────────────────────────────────
 
 lines: list[str] = []
 
@@ -272,15 +296,19 @@ blank()
 # build a clean display table
 display_cols = [
     "hour_band", "orders", "gmv_per_order", "discount_per_order",
-    "net_revenue_per_order", "margin_before_store_per_order",
-    "store_cost_per_order", "margin_per_order"
+    "delivery_fee_per_order", "net_revenue_per_order",
+    "rider_cost_per_order", "packaging_cost_per_order",
+    "margin_before_store_per_order", "store_cost_per_order", "margin_per_order"
 ]
 display_rename = {
     "hour_band": "Hour band",
     "orders": "Orders",
     "gmv_per_order": "GMV",
     "discount_per_order": "Discount",
+    "delivery_fee_per_order": "Delivery fee",
     "net_revenue_per_order": "Net revenue",
+    "rider_cost_per_order": "Rider cost",
+    "packaging_cost_per_order": "Packaging cost",
     "margin_before_store_per_order": "Margin before store cost",
     "store_cost_per_order": "Store cost",
     "margin_per_order": "Margin / order",
@@ -457,6 +485,85 @@ limitations = [
 ]
 for lim in limitations:
     p(f"- {lim}")
+blank()
+
+# ── Section 9: Demand forecast ────────────────────────────────────────────────
+h(2, "9. Night order demand forecast (weeks 17–20)")
+blank()
+p(
+    f"Linear trend fitted on weekly night order counts (weeks 9–16). "
+    f"Slope: {slope:+.0f} orders/week (R² = {r_val**2:.2f}). "
+    "This is a simple extrapolation; actual demand depends on operational changes."
+)
+blank()
+p("| Week | Forecast night orders | Forecast lift vs control (%) |")
+p("|---|---|---|")
+for w, fo, fl in zip(forecast_weeks, forecast_orders, forecast_lift):
+    p(f"| {w} | {fo:,} | {fl:.1f}% |")
+blank()
+p(
+    "The lift forecast uses the linear decay fitted on weeks 9–16. "
+    "By week 20 the extrapolated lift is near zero, consistent with the novelty interpretation."
+)
+blank()
+
+# ── Section 10: Walkthrough preparation notes ────────────────────────────────
+h(2, "10. Walkthrough preparation")
+blank()
+
+h(3, "10a. A cleaning decision")
+blank()
+p(
+    "**Decision: UTC timestamps were shifted by +5h30m before any filtering.** "
+    "About 102,224 raw rows (30%) have timestamps ending in 'Z' (UTC). "
+    "Night is defined as 00:00–04:00 IST. If UTC rows were left unshifted, "
+    "a 20:30 UTC order would be counted as a 20:30 IST order (day), "
+    "when in fact it is a 02:00 IST order (night). "
+    "This would systematically under-count night orders and inflate day counts. "
+    "Fix: `IF ends_with(created_at, 'Z') THEN timestamp + INTERVAL '330 minutes'`. "
+    "City spellings were also normalised (Bangalore→Bengaluru, Gurgaon→Gurugram, etc.) "
+    "before any grouping."
+)
+blank()
+
+h(3, "10b. How contribution margin was computed")
+blank()
+p(
+    "**Formula (per order):** "
+    "`gross_margin_on_goods × (GMV − discount) + delivery_fee − rider_cost − packaging_cost − store_cost`"
+)
+blank()
+p("Step by step:")
+p("1. **GMV** — the order face value.")
+p("2. **Net revenue** = GMV − discount + delivery fee.")
+p("3. **Gross profit on goods** = `gross_margin_on_goods` (from cost_sheet) × (GMV − discount). "
+  "This captures the merchandise margin after the supplier cost.")
+p("4. **Rider cost** — varies by hour of day (from rider_cost table, joined on `hour_ist`).")
+p("5. **Packaging cost** — fixed per order (from cost_sheet).")
+p("6. **Margin before store cost** = gross profit on goods + delivery fee − rider cost − packaging cost.")
+p("7. **Night store cost** — fixed per store per night (from cost_sheet), "
+  "spread equally across all orders at that store on that night. "
+  "Applied only since launch (week 9+) and only to 00-04 night orders. "
+  "Store-nights with zero orders still incur the cost (the total pool is correct).")
+p("8. **Final margin/order** = margin before store cost − store cost share.")
+blank()
+
+h(3, "10c. Whether the experiment result could be wrong")
+blank()
+p("The 14.85% lift in night orders per user is statistically significant (p < 0.001) but several threats apply:")
+blank()
+p("- **Novelty decay**: the lift fell from 37% in week 9 to 0% in week 16. "
+  "The 8-week average overstates the steady-state effect. If the waiver were permanent, "
+  "the long-run lift is likely near zero.")
+p("- **Spillover / SUTVA violation**: both groups share the same stores and riders. "
+  "If free-delivery users take more night slots, control-group users may face longer wait times, "
+  "which could suppress control-group night orders and inflate the apparent lift.")
+p("- **Night delivery was not randomised**: only the fee waiver was randomised. "
+  "Night demand itself was introduced for everyone simultaneously, so we cannot attribute "
+  "the absolute level of night orders to the waiver.")
+p("- **Multiple testing**: 7 post-launch metrics × 8 weeks = 56+ tests with no correction. "
+  "Some significant results may be false positives.")
+p("- **External validity**: 8 weeks is too short to observe churn, word-of-mouth, or seasonal effects.")
 blank()
 
 # ── Write ──────────────────────────────────────────────────────────────────────

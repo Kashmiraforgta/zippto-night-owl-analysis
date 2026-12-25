@@ -19,11 +19,11 @@ Test orders number 917 in the raw file, including duplicate copies.
 
 All figures are per-order averages. Store cost is spread equally across each store-night's orders; for non-night bands it is zero.
 
-| Hour band | Orders | GMV | Discount | Net revenue | Margin before store cost | Store cost | Margin / order |
-|---|---|---|---|---|---|---|---|
-| 00-04 night | 29343 | 475.08 | 10.84 | 475.81 | 48.71 | 70.23 | -21.52 |
-| 06-22 day | 129727 | 575.28 | 11.73 | 578.56 | 97.98 | 0.0 | 97.98 |
-| 22-24 late | 14656 | 575.48 | 11.74 | 578.74 | 90.02 | 0.0 | 90.02 |
+| Hour band | Orders | GMV | Discount | Delivery fee | Net revenue | Rider cost | Packaging cost | Margin before store cost | Store cost | Margin / order |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 00-04 night | 29343 | 475.08 | 10.84 | 11.58 | 475.81 | 58.0 | 7.0 | 48.71 | 70.23 | -21.52 |
+| 06-22 day | 129727 | 575.28 | 11.73 | 15.0 | 578.56 | 34.0 | 7.0 | 97.98 | 0.0 | 97.98 |
+| 22-24 late | 14656 | 575.48 | 11.74 | 15.0 | 578.74 | 42.0 | 7.0 | 90.02 | 0.0 | 90.02 |
 
 ### 2a. Night margin by city (since launch)
 
@@ -122,4 +122,47 @@ The free-delivery experiment found a **14.85% lift** in night orders per user. A
 - The day-ordering association (Section 5) is observational; engaged users may select into both night and day ordering.
 - City-level projections assume control-group behaviour scales linearly to the full user base.
 - Uplift targeting shown here is based on the experiment lift only; no individual-level model has been trained.
+
+## 9. Night order demand forecast (weeks 17–20)
+
+Linear trend fitted on weekly night order counts (weeks 9–16). Slope: -52 orders/week (R² = 0.71). This is a simple extrapolation; actual demand depends on operational changes.
+
+| Week | Forecast night orders | Forecast lift vs control (%) |
+|---|---|---|
+| 17 | 3,436 | 0.0% |
+| 18 | 3,384 | 0.0% |
+| 19 | 3,332 | 0.0% |
+| 20 | 3,281 | 0.0% |
+
+The lift forecast uses the linear decay fitted on weeks 9–16. By week 20 the extrapolated lift is near zero, consistent with the novelty interpretation.
+
+## 10. Walkthrough preparation
+
+### 10a. A cleaning decision
+
+**Decision: UTC timestamps were shifted by +5h30m before any filtering.** About 102,224 raw rows (30%) have timestamps ending in 'Z' (UTC). Night is defined as 00:00–04:00 IST. If UTC rows were left unshifted, a 20:30 UTC order would be counted as a 20:30 IST order (day), when in fact it is a 02:00 IST order (night). This would systematically under-count night orders and inflate day counts. Fix: `IF ends_with(created_at, 'Z') THEN timestamp + INTERVAL '330 minutes'`. City spellings were also normalised (Bangalore→Bengaluru, Gurgaon→Gurugram, etc.) before any grouping.
+
+### 10b. How contribution margin was computed
+
+**Formula (per order):** `gross_margin_on_goods × (GMV − discount) + delivery_fee − rider_cost − packaging_cost − store_cost`
+
+Step by step:
+1. **GMV** — the order face value.
+2. **Net revenue** = GMV − discount + delivery fee.
+3. **Gross profit on goods** = `gross_margin_on_goods` (from cost_sheet) × (GMV − discount). This captures the merchandise margin after the supplier cost.
+4. **Rider cost** — varies by hour of day (from rider_cost table, joined on `hour_ist`).
+5. **Packaging cost** — fixed per order (from cost_sheet).
+6. **Margin before store cost** = gross profit on goods + delivery fee − rider cost − packaging cost.
+7. **Night store cost** — fixed per store per night (from cost_sheet), spread equally across all orders at that store on that night. Applied only since launch (week 9+) and only to 00-04 night orders. Store-nights with zero orders still incur the cost (the total pool is correct).
+8. **Final margin/order** = margin before store cost − store cost share.
+
+### 10c. Whether the experiment result could be wrong
+
+The 14.85% lift in night orders per user is statistically significant (p < 0.001) but several threats apply:
+
+- **Novelty decay**: the lift fell from 37% in week 9 to 0% in week 16. The 8-week average overstates the steady-state effect. If the waiver were permanent, the long-run lift is likely near zero.
+- **Spillover / SUTVA violation**: both groups share the same stores and riders. If free-delivery users take more night slots, control-group users may face longer wait times, which could suppress control-group night orders and inflate the apparent lift.
+- **Night delivery was not randomised**: only the fee waiver was randomised. Night demand itself was introduced for everyone simultaneously, so we cannot attribute the absolute level of night orders to the waiver.
+- **Multiple testing**: 7 post-launch metrics × 8 weeks = 56+ tests with no correction. Some significant results may be false positives.
+- **External validity**: 8 weeks is too short to observe churn, word-of-mouth, or seasonal effects.
 

@@ -1,5 +1,10 @@
 # Memo to the CFO: night delivery
 
+**To:** Chief Financial Officer  
+**From:** Data Analyst  
+**Date:** 22 November 2026  
+**Subject:** Night delivery — decision and evidence
+
 **Decision:** end free night delivery now. Keep night operations in Bengaluru, keep Mumbai with a break-even target, and limit or restructure Hyderabad and Gurugram.
 
 **Evidence** (8 weeks from 28 Sep 2026)
