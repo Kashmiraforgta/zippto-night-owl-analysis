@@ -62,7 +62,7 @@ with st.sidebar:
         st.stop()
 
     time_frame  = st.selectbox("Time frame",  ("Daily", "Weekly"))
-    chart_type  = st.selectbox("Chart type",  ("Area", "Bar"))
+    chart_type  = st.selectbox("Chart type",  ("Bar", "Line", "Area"))
 
     st.markdown("---")
     st.subheader("Filters")
@@ -139,10 +139,30 @@ def display_metric(col, title: str, value: str, df_period: pd.DataFrame,
             st.metric(label=title, value=value)
             if df_period is not None and col_name in df_period.columns and len(df_period) > 0:
                 chart_data = df_period[[col_name]].rename(columns={col_name: title})
-                if chart_type == "Area":
-                    st.area_chart(chart_data, y=title, color=color, height=150)
-                else:
+                if chart_type == "Bar":
                     st.bar_chart(chart_data, y=title, color=color, height=150)
+                elif chart_type == "Line":
+                    st.line_chart(chart_data, y=title, color=color, height=150)
+                else:
+                    st.area_chart(chart_data, y=title, color=color, height=150)
+
+
+def _render_chart(data: pd.DataFrame, label: str, color: str = None, height: int = 300):
+    """Render a single-series chart in the selected chart type."""
+    kwargs = {"height": height}
+    if color:
+        kwargs["color"] = color
+    if chart_type == "Bar":
+        st.bar_chart(data, **kwargs)
+    elif chart_type == "Line":
+        st.line_chart(data, **kwargs)
+    else:
+        st.area_chart(data, **kwargs)
+
+
+def _render_multi_chart(data: pd.DataFrame, height: int = 300):
+    """Render a multi-series chart. Always uses line for readability with 2+ series."""
+    st.line_chart(data, height=height)
 
 # ── 7. Tabs ───────────────────────────────────────────────────────────────────
 
@@ -214,49 +234,62 @@ with tab_overview:
         ts         = sel_period.copy()
         night_mask = f["hour_band"] == "00-04 night"
         key        = _period_key(f)
-        margin_nd  = pd.concat([
-            f[night_mask].groupby(key)["margin"].mean().rename("Night"),
-            f[~night_mask].groupby(key)["margin"].mean().rename("Day"),
-        ], axis=1)
-        gmv_city = f.groupby([key, "city"])["gmv"].sum().unstack(fill_value=0)
+
+        # Multi-series: night vs day margin — always line so both series are visible
+        margin_night = f[night_mask].groupby(key)["margin"].mean().rename("Night (00-04)")
+        margin_day   = f[~night_mask].groupby(key)["margin"].mean().rename("Day (other hours)")
+        margin_nd    = pd.concat([margin_night, margin_day], axis=1).sort_index()
+
+        # GMV by city — line chart so city lines don't overlap badly
+        gmv_city = (
+            f.groupby([key.rename("period"), "city"])["gmv"]
+            .sum()
+            .reset_index()
+            .pivot(index="period", columns="city", values="gmv")
+            .fillna(0)
+            .sort_index()
+        )
+
+        # On-time % by city — same approach
+        ontime_city = (
+            f.groupby([key.rename("period"), "city"])["on_time"]
+            .mean()
+            .reset_index()
+            .pivot(index="period", columns="city", values="on_time")
+            .sort_index()
+        )
 
         c1, c2 = st.columns(2)
         with c1:
             with st.container(border=True):
                 st.subheader("Orders over time")
                 cd = ts[["orders"]].rename(columns={"orders": "Orders"})
-                if chart_type == "Area":
-                    st.area_chart(cd, y="Orders", color="#29b5e8")
-                else:
-                    st.bar_chart(cd, y="Orders", color="#29b5e8")
+                _render_chart(cd, "Orders", color="#29b5e8")
+
         with c2:
             with st.container(border=True):
                 st.subheader("Margin per order: night vs day")
                 if margin_nd.dropna(how="all").empty:
                     st.info("Not enough data for night vs day split.")
-                elif chart_type == "Area":
-                    st.area_chart(margin_nd)
                 else:
-                    st.bar_chart(margin_nd)
+                    _render_multi_chart(margin_nd)
 
         c3, c4 = st.columns(2)
         with c3:
             with st.container(border=True):
-                st.subheader("On-time %")
-                cd = ts[["on_time_pct"]].rename(columns={"on_time_pct": "On-time %"})
-                if chart_type == "Area":
-                    st.area_chart(cd, y="On-time %", color="#e06c75")
+                st.subheader("On-time % by city")
+                if ontime_city.empty:
+                    st.info("No data.")
                 else:
-                    st.bar_chart(cd, y="On-time %", color="#e06c75")
+                    _render_multi_chart(ontime_city)
+
         with c4:
             with st.container(border=True):
                 st.subheader("GMV by city")
                 if gmv_city.empty:
                     st.info("No data.")
-                elif chart_type == "Area":
-                    st.area_chart(gmv_city)
                 else:
-                    st.bar_chart(gmv_city)
+                    _render_multi_chart(gmv_city)
 
         # Drill-down
         st.markdown("---")
@@ -284,13 +317,13 @@ with tab_overview:
             return t
 
         st.markdown("**By city**")
-        st.dataframe(_summary_table(f, "city"), use_container_width=True)
+        st.dataframe(_summary_table(f, "city"), width="stretch")
 
         sel_city = st.selectbox("Select a city to drill into stores", sorted(f["city"].unique()))
         f_city   = f[f["city"] == sel_city]
 
         st.markdown(f"**Stores in {sel_city}**")
-        st.dataframe(_summary_table(f_city, "store_id"), use_container_width=True)
+        st.dataframe(_summary_table(f_city, "store_id"), width="stretch")
 
         sel_store = st.selectbox("Select a store to see individual orders",
                                  sorted(f_city["store_id"].unique()))
@@ -301,7 +334,7 @@ with tab_overview:
         st.dataframe(
             f_store[["order_id", "created_at_ist", "customer_id", "city",
                      "gmv", "margin", "hour_band", "on_time", "grp"]].head(500),
-            hide_index=True, use_container_width=True,
+            hide_index=True, width="stretch",
         )
 
         # Expander + CSV
@@ -310,7 +343,7 @@ with tab_overview:
             summary_cols = ["order_id", "created_at_ist", "customer_id", "city",
                             "store_id", "gmv", "margin", "hour_band", "on_time", "grp", "week"]
             summary_df = f[summary_cols].copy()
-            st.dataframe(summary_df, use_container_width=True, hide_index=True)
+            st.dataframe(summary_df, width="stretch", hide_index=True)
             st.download_button(
                 label="⬇️ Download filtered data as CSV",
                 data=summary_df.to_csv(index=False).encode("utf-8"),
@@ -364,7 +397,7 @@ with tab_ml:
     st.markdown("---")
 
     if UPLIFT_PNG.exists():
-        st.image(str(UPLIFT_PNG), caption="Qini curve — uplift model evaluation", use_container_width=True)
+        st.image(str(UPLIFT_PNG), caption="Qini curve — uplift model evaluation", width="stretch")
     else:
         st.info(
             "No uplift chart found at `report/uplift_qini.png`. "
