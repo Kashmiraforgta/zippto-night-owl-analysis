@@ -45,7 +45,6 @@ Create `.streamlit/secrets.toml` (this file is gitignored — never commit it):
 
 ```toml
 LLM_API_KEY = "gsk_..."
-LLM_MODEL   = "llama3-70b-8192"
 ```
 
 Then:
