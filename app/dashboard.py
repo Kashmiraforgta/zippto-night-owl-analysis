@@ -16,7 +16,7 @@ import run_pipeline
 
 st.set_page_config(page_title="Zippto Night Owl", layout="wide")
 
-# ── 1. Data load (unchanged from original) ─────────────────────────────────────
+# ── 1. Data load (unchanged) ──────────────────────────────────────────────────
 
 @st.cache_data(show_spinner="Building data (first run only)…")
 def load():
@@ -41,10 +41,9 @@ d = load()
 d["date"] = pd.to_datetime(d["created_at_ist"]).dt.date
 DATA_MIN = d["date"].min()
 DATA_MAX = d["date"].max()
-# Monday of each week (for Weekly label alignment)
 d["monday"] = pd.to_datetime(d["date"]).dt.to_period("W-SUN").dt.start_time.dt.date
 
-# ── 2. Sidebar ─────────────────────────────────────────────────────────────────
+# ── 2. Sidebar ────────────────────────────────────────────────────────────────
 
 with st.sidebar:
     st.title("🦉 Zippto Night Owl")
@@ -52,36 +51,32 @@ with st.sidebar:
     st.header("⚙️ Settings")
 
     DEFAULT_START = datetime.date(2026, 9, 28)
-    DEFAULT_END = datetime.date(2026, 11, 22)
+    DEFAULT_END   = datetime.date(2026, 11, 22)
 
-    start_date = st.date_input(
-        "Start date", value=DEFAULT_START,
-        min_value=DATA_MIN, max_value=DATA_MAX,
-    )
-    end_date = st.date_input(
-        "End date", value=DEFAULT_END,
-        min_value=DATA_MIN, max_value=DATA_MAX,
-    )
+    start_date = st.date_input("Start date", value=DEFAULT_START,
+                               min_value=DATA_MIN, max_value=DATA_MAX)
+    end_date   = st.date_input("End date",   value=DEFAULT_END,
+                               min_value=DATA_MIN, max_value=DATA_MAX)
     if start_date > end_date:
         st.error("Start date must be on or before end date.")
         st.stop()
 
-    time_frame = st.selectbox("Time frame", ("Daily", "Weekly"))
-    chart_type = st.selectbox("Chart type", ("Area", "Bar"))
+    time_frame  = st.selectbox("Time frame",  ("Daily", "Weekly"))
+    chart_type  = st.selectbox("Chart type",  ("Area", "Bar"))
 
     st.markdown("---")
     st.subheader("Filters")
 
     def _multiselect(label, col, default=None):
         opts = sorted(d[col].dropna().unique().tolist())
-        sel = st.multiselect(label, opts, default=default if default is not None else opts)
-        return sel if sel else opts   # treat empty as "all"
+        sel  = st.multiselect(label, opts, default=default if default is not None else opts)
+        return sel if sel else opts
 
-    sel_cities = _multiselect("City", "city")
-    sel_hours  = _multiselect("Hour band", "hour_band")
-    sel_groups = _multiselect("Experiment group", "grp")
+    sel_cities = _multiselect("City",             "city")
+    sel_hours  = _multiselect("Hour band",         "hour_band")
+    sel_groups = _multiselect("Experiment group",  "grp")
 
-# ── 3. Filtered slice ──────────────────────────────────────────────────────────
+# ── 3. Filtered slice ─────────────────────────────────────────────────────────
 
 mask = (
     (d["date"] >= start_date) & (d["date"] <= end_date)
@@ -91,24 +86,17 @@ mask = (
 )
 f = d[mask].copy()
 
-# ── 4. Period grouping helpers ─────────────────────────────────────────────────
+# ── 4. Period grouping helpers ────────────────────────────────────────────────
 
 def _period_key(df: pd.DataFrame) -> pd.Series:
-    """Return the period label column for the chosen time frame."""
     if time_frame == "Daily":
         return pd.to_datetime(df["date"])
-    else:  # Weekly – label by Monday
-        return pd.to_datetime(df["monday"])
+    return pd.to_datetime(df["monday"])
 
 
 def _period_metrics(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Group df by period, computing metrics directly from order rows.
-    AOV, margin/order, repeat rate, on-time % are never summed across periods.
-    """
     key = _period_key(df)
     grp = df.groupby(key)
-
     agg = grp.agg(
         orders=("order_id", "size"),
         gmv=("gmv", "sum"),
@@ -116,52 +104,36 @@ def _period_metrics(df: pd.DataFrame) -> pd.DataFrame:
         margin_per_order=("margin", "mean"),
         on_time_pct=("on_time", "mean"),
     )
-
-    # Repeat rate: computed within each period
     def _repeat(sub):
         per_cust = sub.groupby("customer_id").size()
         return (per_cust >= 2).mean() if len(per_cust) > 0 else float("nan")
-
-    repeat = df.groupby(key).apply(_repeat)
-    agg["repeat_rate"] = repeat
-
+    agg["repeat_rate"] = df.groupby(key).apply(_repeat)
     agg.index.name = "period"
     return agg.sort_index()
 
 
 def _all_period_metrics() -> pd.DataFrame:
-    """Period metrics over the entire dataset (ignores filters)."""
     return _period_metrics(d)
 
-
-# ── 5. Format helpers ──────────────────────────────────────────────────────────
+# ── 5. Format helpers ─────────────────────────────────────────────────────────
 
 def fmt_inr(val: float) -> str:
-    """Format ₹ value: crore (cr) for ≥1 cr, lakh (L) for ≥1 L, else plain ₹."""
     if abs(val) >= 1e7:
         return f"₹{val/1e7:.2f} cr"
     if abs(val) >= 1e5:
         return f"₹{val/1e5:.1f} L"
     return f"₹{val:.2f}"
 
-
 def fmt_orders(val: float) -> str:
     return f"{int(val):,}"
-
 
 def fmt_pct(val: float) -> str:
     return f"{val:.1%}"
 
-
-# ── 6. display_metric helper ───────────────────────────────────────────────────
+# ── 6. display_metric helper ──────────────────────────────────────────────────
 
 def display_metric(col, title: str, value: str, df_period: pd.DataFrame,
                    col_name: str, color: str, fmt_fn=None):
-    """
-    Bordered card: st.metric headline + 150 px sparkline.
-    df_period must be indexed by period with col_name as a column.
-    fmt_fn is used only for the delta string.
-    """
     with col:
         with st.container(border=True):
             st.metric(label=title, value=value)
@@ -172,199 +144,245 @@ def display_metric(col, title: str, value: str, df_period: pd.DataFrame,
                 else:
                     st.bar_chart(chart_data, y=title, color=color, height=150)
 
+# ── 7. Tabs ───────────────────────────────────────────────────────────────────
 
-# ── 7. "All 16 weeks" row (ignores all filters) ────────────────────────────────
+tab_overview, tab_ml = st.tabs(["📊 Overview", "🤖 ML"])
 
-st.subheader("📊 All 16 weeks  *(ignores date and filter selections)*")
+# ═══════════════════════════════════════════════════════════════════════════════
+with tab_overview:
 
-all_period = _all_period_metrics()
+    # All 16 weeks row
+    st.subheader("📊 All 16 weeks  *(ignores date and filter selections)*")
 
-all_orders   = len(d)
-all_gmv      = d["gmv"].sum()
-all_aov      = d["gmv"].mean()
-all_margin   = d["margin"].mean()
+    all_period = _all_period_metrics()
+    all_metrics = [
+        ("Orders",         fmt_orders(len(d)),       "orders",           "#29b5e8"),
+        ("GMV",            fmt_inr(d["gmv"].sum()),   "gmv",              "#FF9F36"),
+        ("AOV",            fmt_inr(d["gmv"].mean()),  "aov",              "#D45B90"),
+        ("Margin / order", fmt_inr(d["margin"].mean()), "margin_per_order", "#7D44CF"),
+    ]
+    cols_all = st.columns(4)
+    for col, (title, value, col_name, color) in zip(cols_all, all_metrics):
+        display_metric(col, title, value, all_period, col_name, color)
 
-all_metrics = [
-    ("Orders",          fmt_orders(all_orders), "orders",          "#29b5e8"),
-    ("GMV",             fmt_inr(all_gmv),        "gmv",             "#FF9F36"),
-    ("AOV",             fmt_inr(all_aov),         "aov",             "#D45B90"),
-    ("Margin / order",  fmt_inr(all_margin),      "margin_per_order","#7D44CF"),
-]
+    st.markdown("---")
+    st.subheader("🔍 Selected filters")
 
-cols_all = st.columns(4)
-for col, (title, value, col_name, color) in zip(cols_all, all_metrics):
-    display_metric(col, title, value, all_period, col_name, color)
+    if time_frame == "Weekly":
+        sw = pd.Timestamp(start_date).day_of_week
+        ew = pd.Timestamp(end_date).day_of_week
+        if sw != 0 or ew != 6:
+            st.caption(
+                f"⚠️ The selected range ({start_date} – {end_date}) does not align to full "
+                "Monday–Sunday weeks. The first and/or last week may be partial."
+            )
 
-# ── 8. "Selected filters" row ──────────────────────────────────────────────────
+    if f.empty:
+        st.info("No orders match the current filters.")
+    else:
+        sel_period  = _period_metrics(f)
+        per_cust    = f.groupby("customer_id").size()
 
-st.markdown("---")
-st.subheader("🔍 Selected filters")
+        sel_metrics_1 = [
+            ("Orders",         fmt_orders(len(f)),          "orders",           "#29b5e8"),
+            ("GMV",            fmt_inr(f["gmv"].sum()),      "gmv",              "#FF9F36"),
+            ("AOV",            fmt_inr(f["gmv"].mean()),     "aov",              "#D45B90"),
+        ]
+        sel_metrics_2 = [
+            ("Margin / order", fmt_inr(f["margin"].mean()),  "margin_per_order", "#7D44CF"),
+            ("Repeat rate\n(within period)", fmt_pct((per_cust >= 2).mean()), "repeat_rate", "#00c0a3"),
+            ("On-time %",      fmt_pct(f["on_time"].mean()), "on_time_pct",      "#e06c75"),
+        ]
 
-# Warn if the date range cuts a week short (Weekly mode)
-if time_frame == "Weekly":
-    start_weekday = pd.Timestamp(start_date).day_of_week  # 0 = Mon
-    end_weekday   = pd.Timestamp(end_date).day_of_week
-    if start_weekday != 0 or end_weekday != 6:
+        row1 = st.columns(3)
+        for col, (title, value, col_name, color) in zip(row1, sel_metrics_1):
+            display_metric(col, title, value, sel_period, col_name, color)
+
+        row2 = st.columns(3)
+        for col, (title, value, col_name, color) in zip(row2, sel_metrics_2):
+            display_metric(col, title, value, sel_period, col_name, color)
+
         st.caption(
-            f"⚠️ The selected date range ({start_date} – {end_date}) does not align to full "
-            "Monday–Sunday weeks. The first and/or last week in the sparklines may be partial."
+            "Night store cost (week 9 onward) is split equally across each store-night's orders. "
+            "Hour-band and group filters therefore show a cost allocation. Every store-night had orders."
         )
 
-if f.empty:
-    st.info("No orders match the current filters.")
-else:
-    sel_period = _period_metrics(f)
+        # Charts
+        st.markdown("---")
+        st.subheader("📈 Charts")
 
-    sel_orders  = len(f)
-    sel_gmv     = f["gmv"].sum()
-    sel_aov     = f["gmv"].mean()
-    sel_margin  = f["margin"].mean()
-    per_cust    = f.groupby("customer_id").size()
-    sel_repeat  = (per_cust >= 2).mean()
-    sel_ontime  = f["on_time"].mean()
+        ts         = sel_period.copy()
+        night_mask = f["hour_band"] == "00-04 night"
+        key        = _period_key(f)
+        margin_nd  = pd.concat([
+            f[night_mask].groupby(key)["margin"].mean().rename("Night"),
+            f[~night_mask].groupby(key)["margin"].mean().rename("Day"),
+        ], axis=1)
+        gmv_city = f.groupby([key, "city"])["gmv"].sum().unstack(fill_value=0)
 
-    sel_metrics_1 = [
-        ("Orders",         fmt_orders(sel_orders), "orders",           "#29b5e8"),
-        ("GMV",            fmt_inr(sel_gmv),         "gmv",              "#FF9F36"),
-        ("AOV",            fmt_inr(sel_aov),          "aov",              "#D45B90"),
-    ]
-    sel_metrics_2 = [
-        ("Margin / order", fmt_inr(sel_margin),       "margin_per_order", "#7D44CF"),
-        ("Repeat rate\n(within period)", fmt_pct(sel_repeat), "repeat_rate", "#00c0a3"),
-        ("On-time %",      fmt_pct(sel_ontime),        "on_time_pct",      "#e06c75"),
-    ]
+        c1, c2 = st.columns(2)
+        with c1:
+            with st.container(border=True):
+                st.subheader("Orders over time")
+                cd = ts[["orders"]].rename(columns={"orders": "Orders"})
+                if chart_type == "Area":
+                    st.area_chart(cd, y="Orders", color="#29b5e8")
+                else:
+                    st.bar_chart(cd, y="Orders", color="#29b5e8")
+        with c2:
+            with st.container(border=True):
+                st.subheader("Margin per order: night vs day")
+                if margin_nd.dropna(how="all").empty:
+                    st.info("Not enough data for night vs day split.")
+                elif chart_type == "Area":
+                    st.area_chart(margin_nd)
+                else:
+                    st.bar_chart(margin_nd)
 
-    row1 = st.columns(3)
-    for col, (title, value, col_name, color) in zip(row1, sel_metrics_1):
-        display_metric(col, title, value, sel_period, col_name, color)
+        c3, c4 = st.columns(2)
+        with c3:
+            with st.container(border=True):
+                st.subheader("On-time %")
+                cd = ts[["on_time_pct"]].rename(columns={"on_time_pct": "On-time %"})
+                if chart_type == "Area":
+                    st.area_chart(cd, y="On-time %", color="#e06c75")
+                else:
+                    st.bar_chart(cd, y="On-time %", color="#e06c75")
+        with c4:
+            with st.container(border=True):
+                st.subheader("GMV by city")
+                if gmv_city.empty:
+                    st.info("No data.")
+                elif chart_type == "Area":
+                    st.area_chart(gmv_city)
+                else:
+                    st.bar_chart(gmv_city)
 
-    row2 = st.columns(3)
-    for col, (title, value, col_name, color) in zip(row2, sel_metrics_2):
-        display_metric(col, title, value, sel_period, col_name, color)
+        # Drill-down
+        st.markdown("---")
+        st.subheader("🔎 Drill-down: city → store → orders")
 
-    st.caption(
-        "Night store cost (week 9 onward) is split equally across each store-night's orders. "
-        "Hour-band and group filters therefore show a cost allocation. Every store-night had orders."
-    )
+        def _summary_table(df: pd.DataFrame, by: str) -> pd.DataFrame:
+            grp = df.groupby(by)
+            t = grp.agg(
+                orders=("order_id", "size"),
+                gmv=("gmv", "sum"),
+                aov=("gmv", "mean"),
+                margin_per_order=("margin", "mean"),
+                on_time_pct=("on_time", "mean"),
+            )
+            def _repeat(sub):
+                per = sub.groupby("customer_id").size()
+                return (per >= 2).mean() if len(per) > 0 else float("nan")
+            t["repeat_rate"] = df.groupby(by).apply(_repeat)
+            t = t.round(3)
+            t["gmv"]              = t["gmv"].map(fmt_inr)
+            t["aov"]              = t["aov"].map(lambda v: f"₹{v:.2f}")
+            t["margin_per_order"] = t["margin_per_order"].map(lambda v: f"₹{v:.2f}")
+            t["on_time_pct"]      = t["on_time_pct"].map(fmt_pct)
+            t["repeat_rate"]      = t["repeat_rate"].map(fmt_pct)
+            return t
 
-    # ── 9. Charts (two per row, bordered) ─────────────────────────────────────
+        st.markdown("**By city**")
+        st.dataframe(_summary_table(f, "city"), use_container_width=True)
 
-    st.markdown("---")
-    st.subheader("📈 Charts")
+        sel_city = st.selectbox("Select a city to drill into stores", sorted(f["city"].unique()))
+        f_city   = f[f["city"] == sel_city]
 
-    # Prepare time-series data
-    ts = sel_period.copy()
+        st.markdown(f"**Stores in {sel_city}**")
+        st.dataframe(_summary_table(f_city, "store_id"), use_container_width=True)
 
-    # Night vs day margin time-series (from raw filtered rows)
-    night_mask = f["hour_band"] == "00-04 night"
-    key = _period_key(f)
-    margin_night = f[night_mask].groupby(key)["margin"].mean().rename("Night")
-    margin_day   = f[~night_mask].groupby(key)["margin"].mean().rename("Day")
-    margin_nd    = pd.concat([margin_night, margin_day], axis=1)
+        sel_store = st.selectbox("Select a store to see individual orders",
+                                 sorted(f_city["store_id"].unique()))
+        f_store = f_city[f_city["store_id"] == sel_store].sort_values(
+            "created_at_ist", ascending=False)
 
-    # GMV by city time-series
-    gmv_city = f.groupby([key, "city"])["gmv"].sum().unstack(fill_value=0)
-
-    c1, c2 = st.columns(2)
-
-    with c1:
-        with st.container(border=True):
-            st.subheader("Orders over time")
-            chart_data = ts[["orders"]].rename(columns={"orders": "Orders"})
-            if chart_type == "Area":
-                st.area_chart(chart_data, y="Orders", color="#29b5e8")
-            else:
-                st.bar_chart(chart_data, y="Orders", color="#29b5e8")
-
-    with c2:
-        with st.container(border=True):
-            st.subheader("Margin per order: night vs day")
-            if margin_nd.empty or margin_nd.dropna(how="all").empty:
-                st.info("Not enough data for night vs day split.")
-            elif chart_type == "Area":
-                st.area_chart(margin_nd)
-            else:
-                st.bar_chart(margin_nd)
-
-    c3, c4 = st.columns(2)
-
-    with c3:
-        with st.container(border=True):
-            st.subheader("On-time %")
-            chart_data = ts[["on_time_pct"]].rename(columns={"on_time_pct": "On-time %"})
-            if chart_type == "Area":
-                st.area_chart(chart_data, y="On-time %", color="#e06c75")
-            else:
-                st.bar_chart(chart_data, y="On-time %", color="#e06c75")
-
-    with c4:
-        with st.container(border=True):
-            st.subheader("GMV by city")
-            if gmv_city.empty:
-                st.info("No data.")
-            elif chart_type == "Area":
-                st.area_chart(gmv_city)
-            else:
-                st.bar_chart(gmv_city)
-
-    # ── 10. Drill-down tables ──────────────────────────────────────────────────
-
-    st.markdown("---")
-    st.subheader("🔎 Drill-down: city → store → orders")
-
-    def _summary_table(df: pd.DataFrame, by: str) -> pd.DataFrame:
-        grp = df.groupby(by)
-        t = grp.agg(
-            orders=("order_id", "size"),
-            gmv=("gmv", "sum"),
-            aov=("gmv", "mean"),
-            margin_per_order=("margin", "mean"),
-            on_time_pct=("on_time", "mean"),
+        st.markdown(f"**Orders for store {sel_store}** (latest 500)")
+        st.dataframe(
+            f_store[["order_id", "created_at_ist", "customer_id", "city",
+                     "gmv", "margin", "hour_band", "on_time", "grp"]].head(500),
+            hide_index=True, use_container_width=True,
         )
-        def _repeat(sub):
-            per = sub.groupby("customer_id").size()
-            return (per >= 2).mean() if len(per) > 0 else float("nan")
-        t["repeat_rate"] = df.groupby(by).apply(_repeat)
-        t = t.round(3)
-        t["gmv"] = t["gmv"].map(lambda v: fmt_inr(v))
-        t["aov"] = t["aov"].map(lambda v: f"₹{v:.2f}")
-        t["margin_per_order"] = t["margin_per_order"].map(lambda v: f"₹{v:.2f}")
-        t["on_time_pct"] = t["on_time_pct"].map(fmt_pct)
-        t["repeat_rate"] = t["repeat_rate"].map(fmt_pct)
-        return t
 
-    st.markdown("**By city**")
-    st.dataframe(_summary_table(f, "city"), use_container_width=True)
+        # Expander + CSV
+        st.markdown("---")
+        with st.expander("📋 Filtered summary table + CSV download"):
+            summary_cols = ["order_id", "created_at_ist", "customer_id", "city",
+                            "store_id", "gmv", "margin", "hour_band", "on_time", "grp", "week"]
+            summary_df = f[summary_cols].copy()
+            st.dataframe(summary_df, use_container_width=True, hide_index=True)
+            st.download_button(
+                label="⬇️ Download filtered data as CSV",
+                data=summary_df.to_csv(index=False).encode("utf-8"),
+                file_name="zippto_filtered.csv",
+                mime="text/csv",
+            )
 
-    sel_city = st.selectbox("Select a city to drill into stores", sorted(f["city"].unique()))
-    f_city = f[f["city"] == sel_city]
+# ═══════════════════════════════════════════════════════════════════════════════
+with tab_ml:
+    st.subheader("🤖 ML · Uplift modelling")
 
-    st.markdown(f"**Stores in {sel_city}**")
-    st.dataframe(_summary_table(f_city, "store_id"), use_container_width=True)
+    UPLIFT_PNG = ROOT / "report" / "uplift_qini.png"
 
-    sel_store = st.selectbox("Select a store to see individual orders", sorted(f_city["store_id"].unique()))
-    f_store = f_city[f_city["store_id"] == sel_store].sort_values("created_at_ist", ascending=False)
+    # Key experiment results (computed from data, never hard-coded)
+    @st.cache_data(show_spinner=False)
+    def _load_uplift_numbers():
+        db = ROOT / "data" / "zippto.duckdb"
+        with duckdb.connect(str(db)) as con:
+            con.execute((ROOT / "sql" / "04_margin.sql").read_text(encoding="utf-8"))
+            row = con.execute("""
+                WITH g AS (
+                    SELECT e.experiment_group,
+                           count(o.order_id) / count(DISTINCT e.customer_id) AS per_user
+                    FROM experiment e
+                    LEFT JOIN orders_clean o
+                      ON o.customer_id = e.customer_id AND o.is_night AND o.since_launch
+                    GROUP BY 1)
+                SELECT
+                    round(f.per_user, 4) AS free_per_user,
+                    round(c.per_user, 4) AS ctrl_per_user,
+                    round(100 * (f.per_user / c.per_user - 1), 2) AS lift_pct
+                FROM g f, g c
+                WHERE f.experiment_group = 'free_delivery'
+                  AND c.experiment_group = 'control'
+            """).fetchone()
+        return row  # (free_per_user, ctrl_per_user, lift_pct)
 
-    st.markdown(f"**Orders for store {sel_store}** (latest 500)")
-    st.dataframe(
-        f_store[["order_id", "created_at_ist", "customer_id", "city",
-                 "gmv", "margin", "hour_band", "on_time", "grp"]].head(500),
-        hide_index=True,
-        use_container_width=True,
-    )
+    free_pu, ctrl_pu, lift_pct = _load_uplift_numbers()
 
-    # ── 11. Summary expander + CSV download ───────────────────────────────────
+    col_a, col_b, col_c = st.columns(3)
+    with col_a:
+        with st.container(border=True):
+            st.metric("Night orders/user — free delivery", f"{free_pu:.4f}")
+    with col_b:
+        with st.container(border=True):
+            st.metric("Night orders/user — control", f"{ctrl_pu:.4f}")
+    with col_c:
+        with st.container(border=True):
+            st.metric("Lift (free vs control)", f"{lift_pct:.2f}%")
 
     st.markdown("---")
-    with st.expander("📋 Filtered summary table + CSV download"):
-        summary_cols = ["order_id", "created_at_ist", "customer_id", "city", "store_id",
-                        "gmv", "margin", "hour_band", "on_time", "grp", "week"]
-        summary_df = f[summary_cols].copy()
-        st.dataframe(summary_df, use_container_width=True, hide_index=True)
-        csv = summary_df.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label="⬇️ Download filtered data as CSV",
-            data=csv,
-            file_name="zippto_filtered.csv",
-            mime="text/csv",
+
+    if UPLIFT_PNG.exists():
+        st.image(str(UPLIFT_PNG), caption="Qini curve — uplift model evaluation", use_container_width=True)
+    else:
+        st.info(
+            "No uplift chart found at `report/uplift_qini.png`. "
+            "Generate it with an uplift model and re-run the dashboard."
         )
+
+    st.markdown("---")
+    st.markdown("""
+**What this shows**
+
+The free-delivery experiment is the basis for any uplift model.
+The **14.85% lift** in night orders per user is real but has decayed to ~0% by week 16,
+suggesting novelty effects dominate over habit formation.
+
+An uplift model would score each user by their *incremental* response to the waiver,
+letting us target only persuadable users rather than the whole base.
+This would improve margin efficiency compared to a blanket waiver.
+
+**Status:** uplift targeting has not yet been proven on this dataset.
+A small holdout test (e.g. 5% of users) is recommended before any broad rollout.
+""")

@@ -3,6 +3,12 @@ data/*
 __pycache__/
 .ipynb_checkpoints/
 .env
+*.env
 .streamlit/secrets.toml
 *.xlsx
 .venv/
+# root-level generated CSVs
+orders_clean.csv
+data_quality_log*.csv
+# generated report artefacts that are rebuilt from the pipeline
+report/uplift_qini.png
