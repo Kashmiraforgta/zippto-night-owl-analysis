@@ -42,6 +42,8 @@ d["monday"] = pd.to_datetime(d["date"]).dt.to_period("W-SUN").dt.start_time.dt.d
 
 # ── 2. Sidebar ────────────────────────────────────────────────────────────────
 
+LAUNCH_WEEK = 9
+
 with st.sidebar:
     st.title("Zippto Night Owl")
     st.markdown("---")
@@ -64,18 +66,21 @@ with st.sidebar:
     st.markdown("---")
     st.header("Filters")
 
-    def _multiselect(label, col):
+    def _ms(label, col, default=None):
         opts = sorted(d[col].dropna().unique().tolist())
-        sel  = st.multiselect(label, opts, default=opts)
+        sel  = st.multiselect(label, opts, default=default if default is not None else opts)
         return sel if sel else opts
 
-    sel_cities = _multiselect("City",             "city")
-    sel_hours  = _multiselect("Hour band",         "hour_band")
-    sel_groups = _multiselect("Experiment group",  "grp")
+    sel_cities = _ms("City", "city")
+    sel_hours  = _ms("Hour band", "hour_band")
+    sel_groups = _ms("Experiment group", "grp")
 
-    # Week filter — week 9 = launch (28 Sep 2026)
-    all_weeks = sorted(d["week"].dropna().unique().astype(int).tolist())
-    sel_weeks = st.multiselect("Week (9 = launch)", all_weeks, default=all_weeks)
+    all_weeks    = sorted(d["week"].dropna().unique().astype(int).tolist())
+    launch_weeks = [w for w in all_weeks if w >= LAUNCH_WEEK]
+    sel_weeks    = st.multiselect("Week (1 = 3 Aug 2026, 9 = launch)",
+                                  all_weeks, default=launch_weeks)
+    if not sel_weeks:
+        sel_weeks = all_weeks
 
 # ── 3. Filtered slice ─────────────────────────────────────────────────────────
 
@@ -130,7 +135,6 @@ def fmt_pct(val: float) -> str:
 # ── 6. Chart helpers ──────────────────────────────────────────────────────────
 
 def _sparkline(col, col_name: str, df_period: pd.DataFrame, color: str):
-    """150 px sparkline inside a metric card, using col_name directly (no rename)."""
     if df_period is None or col_name not in df_period.columns or len(df_period) == 0:
         return
     chart_data = df_period[[col_name]]
@@ -151,7 +155,6 @@ def _metric_card(col, title: str, value: str, col_name: str,
 
 
 def _chart(data: pd.DataFrame, color: str = None, height: int = 300):
-    """Single-series chart following the sidebar chart type."""
     kw = {"height": height}
     if color:
         kw["color"] = color
@@ -164,12 +167,11 @@ def _chart(data: pd.DataFrame, color: str = None, height: int = 300):
 
 
 def _multi_chart(data: pd.DataFrame, height: int = 320):
-    """Multi-series chart — always line so series don't obscure each other."""
     st.line_chart(data, height=height)
 
 # ── 7. Tabs ───────────────────────────────────────────────────────────────────
 
-tab_overview, tab_ml = st.tabs(["Overview", "ML"])
+tab_overview, tab_ml, tab_ask = st.tabs(["Overview", "ML & Forecast", "Ask the data"])
 
 # ═══════════════════════════════════════════════════════════════════════════════
 with tab_overview:
@@ -178,25 +180,22 @@ with tab_overview:
         st.info("No orders match the current filters.")
         st.stop()
 
-    # ── Partial-week warning ──────────────────────────────────────────────────
     if time_frame == "Weekly":
         if pd.Timestamp(start_date).day_of_week != 0 or pd.Timestamp(end_date).day_of_week != 6:
             st.caption(
                 f"The selected range ({start_date} to {end_date}) does not align to full "
-                "Monday–Sunday weeks. The first or last week in the charts may be partial."
+                "Monday–Sunday weeks. The first or last week may be partial."
             )
 
     sel_period = _period_metrics(f)
     per_cust   = f.groupby("customer_id").size()
 
-    # ── Key metrics row 1 ─────────────────────────────────────────────────────
     st.subheader("Key metrics")
     r1 = st.columns(3)
     _metric_card(r1[0], "Orders",    fmt_orders(len(f)),         "orders",           sel_period, "#29b5e8")
     _metric_card(r1[1], "GMV",       fmt_inr(f["gmv"].sum()),    "gmv",              sel_period, "#FF9F36")
     _metric_card(r1[2], "AOV",       fmt_inr(f["gmv"].mean()),   "aov",              sel_period, "#D45B90")
 
-    # ── Key metrics row 2 ─────────────────────────────────────────────────────
     r2 = st.columns(3)
     _metric_card(r2[0], "Margin per order", fmt_inr(f["margin"].mean()),        "margin_per_order", sel_period, "#7D44CF")
     _metric_card(r2[1], "Repeat rate",      fmt_pct((per_cust >= 2).mean()),    "repeat_rate",      sel_period, "#00c0a3")
@@ -207,14 +206,12 @@ with tab_overview:
         "Hour-band and group filters show a cost allocation. Every store-night had orders."
     )
 
-    # ── Charts ────────────────────────────────────────────────────────────────
     st.markdown("---")
     st.subheader("Charts")
 
     key = _period_key(f)
-
-    night_mask   = f["hour_band"] == "00-04 night"
-    margin_nd    = pd.concat([
+    night_mask = f["hour_band"] == "00-04 night"
+    margin_nd  = pd.concat([
         f[night_mask].groupby(key)["margin"].mean().rename("Night (00-04)"),
         f[~night_mask].groupby(key)["margin"].mean().rename("Day (other hours)"),
     ], axis=1).sort_index()
@@ -249,19 +246,12 @@ with tab_overview:
     with c3:
         with st.container(border=True):
             st.subheader("On-time % by city")
-            if ontime_city.empty:
-                st.info("No data.")
-            else:
-                _multi_chart(ontime_city)
+            _multi_chart(ontime_city) if not ontime_city.empty else st.info("No data.")
     with c4:
         with st.container(border=True):
             st.subheader("GMV by city")
-            if gmv_city.empty:
-                st.info("No data.")
-            else:
-                _multi_chart(gmv_city)
+            _multi_chart(gmv_city) if not gmv_city.empty else st.info("No data.")
 
-    # ── Drill-down ────────────────────────────────────────────────────────────
     st.markdown("---")
     st.subheader("Drill-down: city → store → orders")
 
@@ -302,7 +292,6 @@ with tab_overview:
         hide_index=True, width="stretch",
     )
 
-    # ── CSV download ──────────────────────────────────────────────────────────
     st.markdown("---")
     with st.expander("Filtered summary table and CSV download"):
         cols = ["order_id", "created_at_ist", "customer_id", "city",
@@ -318,10 +307,9 @@ with tab_overview:
 
 # ═══════════════════════════════════════════════════════════════════════════════
 with tab_ml:
-    st.subheader("ML — Uplift modelling")
+    st.subheader("ML — Uplift & Forecast")
 
-    UPLIFT_PNG = ROOT / "report" / "uplift_qini.png"
-
+    # ── Uplift numbers ────────────────────────────────────────────────────────
     @st.cache_data(show_spinner=False)
     def _load_uplift_numbers():
         db = ROOT / "data" / "zippto.duckdb"
@@ -344,35 +332,105 @@ with tab_ml:
 
     free_pu, ctrl_pu, lift_pct = _load_uplift_numbers()
 
+    st.markdown("### Experiment lift")
     col_a, col_b, col_c = st.columns(3)
     with col_a:
         with st.container(border=True):
-            st.metric("Night orders per user — free delivery", f"{free_pu:.4f}")
+            st.metric("Night orders/user — free", f"{free_pu:.4f}")
     with col_b:
         with st.container(border=True):
-            st.metric("Night orders per user — control", f"{ctrl_pu:.4f}")
+            st.metric("Night orders/user — control", f"{ctrl_pu:.4f}")
     with col_c:
         with st.container(border=True):
             st.metric("Lift (free vs control)", f"{lift_pct:.2f}%")
 
-    st.markdown("---")
-
+    UPLIFT_PNG = ROOT / "report" / "uplift_qini.png"
     if UPLIFT_PNG.exists():
-        st.image(str(UPLIFT_PNG), caption="Qini curve — uplift model evaluation",
-                 width="stretch")
-    else:
-        st.info(
-            "No uplift chart found at report/uplift_qini.png. "
-            "Generate it with an uplift model and place it there."
-        )
+        st.image(str(UPLIFT_PNG), caption="Qini curve — uplift model", width="stretch")
 
-    st.markdown("---")
+    UPLIFT_MD = ROOT / "report" / "uplift.md"
+    if UPLIFT_MD.exists():
+        with st.expander("Uplift model details"):
+            st.markdown(UPLIFT_MD.read_text(encoding="utf-8"))
+
     st.markdown(
-        "The free-delivery experiment found a **14.85% lift** in night orders per user, "
-        "but that lift decayed from ~37% in week 9 to ~0% by week 16, suggesting novelty "
-        "rather than habit formation.\n\n"
-        "An uplift model would score each user by their incremental response to the waiver, "
-        "concentrating any future promotion on persuadable users only. "
-        "Uplift targeting has not yet been proven on this dataset — "
-        "a small holdout test (e.g. 5% of users) is recommended before any broad rollout."
+        "The lift decayed from ~37% (week 9) to ~0% (week 16), suggesting novelty rather than habit. "
+        "An uplift model would target only persuadable users. "
+        "No individual-level model has been trained yet — a small holdout test is recommended first."
     )
+
+    # ── Forecast ──────────────────────────────────────────────────────────────
+    st.markdown("---")
+    st.markdown("### 4-week night order forecast")
+
+    FORECAST_CSV = ROOT / "report" / "forecast.csv"
+    FORECAST_MD  = ROOT / "report" / "forecast.md"
+
+    if FORECAST_CSV.exists():
+        fc = pd.read_csv(FORECAST_CSV, parse_dates=["date"])
+        fc_cities = sorted(fc["city"].unique())
+        sel_fc_city = st.selectbox("City", fc_cities, key="fc_city")
+        city_fc = fc[fc["city"] == sel_fc_city].set_index("date")
+
+        actual   = city_fc[city_fc["type"] == "Actual"][["orders"]].rename(columns={"orders": "Actual"})
+        forecast = city_fc[city_fc["type"] == "Forecast"][["orders"]].rename(columns={"orders": "Forecast"})
+        combined = pd.concat([actual, forecast], axis=1).sort_index()
+
+        with st.container(border=True):
+            st.markdown(f"**Night orders — {sel_fc_city}** (Actual + 28-day forecast)")
+            st.line_chart(combined, height=300)
+
+        if FORECAST_MD.exists():
+            with st.expander("Forecast methodology and accuracy"):
+                st.markdown(FORECAST_MD.read_text(encoding="utf-8"))
+    else:
+        st.info("Run `python forecast.py` to generate report/forecast.csv.")
+
+# ═══════════════════════════════════════════════════════════════════════════════
+with tab_ask:
+    st.subheader("Ask the data")
+    st.caption(
+        "Ask a question in plain English. The model writes SQL, runs it against the live database, "
+        "and returns a plain-English answer with the query shown below."
+    )
+
+    # Load API key from Streamlit secrets or environment
+    import os
+    api_key = st.secrets.get("LLM_API_KEY", "") if hasattr(st, "secrets") else ""
+    if not api_key:
+        api_key = os.environ.get("LLM_API_KEY", "")
+
+    if not api_key:
+        st.warning(
+            "No API key found. Add `LLM_API_KEY` to your Streamlit secrets "
+            "(Settings → Secrets on Streamlit Cloud, or `.streamlit/secrets.toml` locally)."
+        )
+    else:
+        question = st.text_input(
+            "Question",
+            placeholder="e.g. What is the average margin per order for night orders in Bengaluru?",
+        )
+        if st.button("Ask", disabled=not question):
+            with st.spinner("Querying…"):
+                try:
+                    sys.path.insert(0, str(ROOT))
+                    from ask import ask as _ask, _extract_sql, _chat, _SYSTEM
+                    import re
+
+                    # Run ask() but also capture the SQL for display
+                    messages = [
+                        {"role": "system", "content": _SYSTEM},
+                        {"role": "user",   "content": question},
+                    ]
+                    first_reply = _chat(messages)
+                    sql_shown   = _extract_sql(first_reply)
+
+                    answer = _ask(question)
+                    st.markdown("**Answer**")
+                    st.write(answer)
+
+                    if sql_shown:
+                        with st.expander("SQL used"):
+                            st.code(sql_shown, language="sql")
+                except Exception as e:
+                    st.error(f"Error: {e}")

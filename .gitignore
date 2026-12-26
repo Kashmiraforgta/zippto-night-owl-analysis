@@ -10,5 +10,3 @@ __pycache__/
 # root-level generated CSVs
 orders_clean.csv
 data_quality_log*.csv
-# generated report artefacts that are rebuilt from the pipeline
-report/uplift_qini.png

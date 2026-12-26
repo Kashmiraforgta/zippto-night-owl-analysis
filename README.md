@@ -3,18 +3,25 @@
 **Decision: end free night delivery now.**
 Night orders lose ₹21.52 each (day: +₹97.17). The free-delivery waiver lifted night orders per user by 14.85%, but that lift decayed from ~37% in week 9 to ~0% in week 16. Only Bengaluru is near break-even even without the waiver.
 
+## Live dashboard
+
+<!-- Replace with your Streamlit Cloud URL after deployment -->
+**Dashboard:** add link after deploying to share.streamlit.io  
+**Main file path:** `app/dashboard.py`
+
 ## Reports
 
 | Document | Description |
 |---|---|
-| [report/report.md](report/report.md) | Full analysis: data quality, margin build-up, 12 answers, experiment, day-ordering bonus, uplift, decision, limitations |
-| [report/cfo_memo.md](report/cfo_memo.md) | One-page CFO memo |
-| [report/answers.md](report/answers.md) | All 12 business questions with SQL queries |
-| [report/experiment.md](report/experiment.md) | Experiment readout and projection |
-| [report/data_quality.md](report/data_quality.md) | Data cleaning steps |
+| [report/cfo_memo.md](report/cfo_memo.md) | One-page CFO memo — decision, evidence, risks |
+| [report/answers.md](report/answers.md) | All 12 business questions with SQL queries and results |
+| [report/experiment.md](report/experiment.md) | Experiment readout — balance checks, all metrics with CI and p-values, weekly novelty table, projection |
+| [report/data_quality.md](report/data_quality.md) | 6-step data cleaning table |
+| [report/forecast.md](report/forecast.md) | 4-week night order forecast by city |
+| [report/forecast.csv](report/forecast.csv) | Forecast data (actual + forecast) |
+| [report/ai_log.md](report/ai_log.md) | AI usage log — where AI helped, how checked, what was wrong |
 | [notebooks/zippto_analysis.ipynb](notebooks/zippto_analysis.ipynb) | Cleaning and EDA notebook |
-
-Live dashboard: <!-- add Streamlit Cloud URL after deployment -->
+| [zippto_uplift_(2).ipynb](zippto_uplift_(2).ipynb) | Uplift modelling notebook |
 
 ## Run steps (in order)
 
@@ -30,8 +37,8 @@ python make_answers.py
 # 3. Generate the experiment readout
 python experiment.py
 
-# 4. Generate the full analysis report
-python report.py
+# 4. Generate the demand forecast
+python forecast.py
 
 # 5. Launch the dashboard
 streamlit run app/dashboard.py
@@ -41,19 +48,17 @@ streamlit run app/dashboard.py
 
 Requires a [Groq](https://console.groq.com) API key.
 
-Create `.streamlit/secrets.toml` (this file is gitignored — never commit it):
+Create `.streamlit/secrets.toml` (gitignored — never commit it):
 
 ```toml
 LLM_API_KEY = "gsk_..."
 ```
 
-Then:
-
 ```bash
 # Ask a single question
 python ask.py "Which city has the most negative night margin?"
 
-# Run the evaluation suite
+# Run the evaluation suite (last run: 8/8, 100%)
 python eval_ask.py
 ```
 
@@ -65,3 +70,4 @@ python eval_ask.py
 | Night margin per order (since launch) | −₹21.52 |
 | Day margin per order (since launch) | +₹97.17 |
 | Free-delivery lift in night orders per user | +14.85% |
+| Data chat eval score | 8/8 (100%) |
