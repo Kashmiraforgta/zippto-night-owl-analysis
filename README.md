@@ -5,14 +5,16 @@ Night orders lose ₹21.52 each (day: +₹97.17). The free-delivery waiver lifte
 
 ## Live dashboard
 
-<!-- Replace with your Streamlit Cloud URL after deployment -->
-**Dashboard:** add link after deploying to share.streamlit.io  
+<https://zippto-night-owl-analysis-7xlrknt5nqsjvfmkpbappuc.streamlit.app/>
+
 **Main file path:** `app/dashboard.py`
 
 ## Reports
 
 | Document | Description |
 |---|---|
+| [report/Zippto_Night_Owl_Report.pdf](report/Zippto_Night_Owl_Report.pdf) | **Main report** |
+| [report/uplift.md](report/uplift.md) | Uplift model and robustness check |
 | [report/cfo_memo.md](report/cfo_memo.md) | One-page CFO memo — decision, evidence, risks |
 | [report/answers.md](report/answers.md) | All 12 business questions with SQL queries and results |
 | [report/experiment.md](report/experiment.md) | Experiment readout — balance checks, all metrics with CI and p-values, weekly novelty table, projection |
@@ -21,7 +23,7 @@ Night orders lose ₹21.52 each (day: +₹97.17). The free-delivery waiver lifte
 | [report/forecast.csv](report/forecast.csv) | Forecast data (actual + forecast) |
 | [report/ai_log.md](report/ai_log.md) | AI usage log — where AI helped, how checked, what was wrong |
 | [notebooks/zippto_analysis.ipynb](notebooks/zippto_analysis.ipynb) | Cleaning and EDA notebook |
-| [zippto_uplift_(2).ipynb](zippto_uplift_(2).ipynb) | Uplift modelling notebook |
+| [notebooks/zippto_uplift.ipynb](notebooks/zippto_uplift.ipynb) | Uplift modelling notebook |
 
 ## Run steps (in order)
 

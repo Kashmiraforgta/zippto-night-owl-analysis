@@ -396,7 +396,10 @@ with tab_ask:
 
     # Load API key from Streamlit secrets or environment
     import os
-    api_key = st.secrets.get("LLM_API_KEY", "") if hasattr(st, "secrets") else ""
+    try:
+        api_key = st.secrets.get("LLM_API_KEY", "")
+    except FileNotFoundError:  # no secrets file at all
+        api_key = ""
     if not api_key:
         api_key = os.environ.get("LLM_API_KEY", "")
 

@@ -162,6 +162,11 @@ def _run_sql(sql: str) -> str:
         CROSS JOIN cost_sheet c
     """)
 
+    statements = duckdb.extract_statements(sql)
+    if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+        raise ValueError("Only a single SELECT is allowed.")
+    con.execute("SET enable_external_access=false")
+    con.execute("SET lock_configuration=true")
     rel  = con.execute(sql)
     cols = rel.description
     rows = rel.fetchmany(50)
